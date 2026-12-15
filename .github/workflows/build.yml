@@ -1,0 +1,43 @@
+name: build-and-test
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: branch or commit of this fork to build
+        default: vehicle-preview
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - name: build.bat (MSVC)
+        shell: cmd
+        run: build.bat < NUL
+      - name: hashes
+        shell: pwsh
+        run: Get-FileHash build\Kerosene.asi | Format-List
+      - uses: actions/upload-artifact@v4
+        with: { name: Kerosene-asi, path: build/Kerosene.asi, if-no-files-found: error }
+  sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}", path: Kerosene }
+      - name: ViceHook (natives NativeDB for the simulator)
+        run: git clone --depth 1 https://github.com/ACDevkit/vicehook vicehook
+      - name: name lists
+        run: |
+          grep -v '^#' Kerosene/data/vehicles.txt | cut -d'|' -f2 | sed '/^$/d' > /tmp/veh_names.txt
+          grep -v '^#' Kerosene/data/peds.txt | cut -d'|' -f2 | sed '/^$/d' > /tmp/kits.txt
+          wc -l /tmp/veh_names.txt /tmp/kits.txt
+      - name: preview scenario
+        working-directory: Kerosene/tests/sim
+        run: |
+          python3 gen_native_db.py ../../../vicehook/data/natives-1794606036.json
+          g++ -std=c++17 -O1 -w -Ishim -I../../../vicehook/sdk/inc -I../../src sim.cpp training_test.cpp hashspawn_test.cpp addons_test.cpp bodyshape_test.cpp dump_test.cpp ../../src/*.cpp -o sim
+          rm -rf run_preview && mkdir -p run_preview/mods/Kerosene && cp -r ../../data/* run_preview/mods/Kerosene/
+          KEROSENE_SIM_ROOT="$PWD/run_preview/" KEROSENE_SIM_PREVIEW=1 ./sim
+      - name: full simulator suite
+        working-directory: Kerosene/tests/sim
+        run: VICEHOOK=../../../vicehook sh run_sim.sh
